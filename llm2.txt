@@ -1,0 +1,1043 @@
+# PORTRANT AI — LLM.TXT
+# Contexto completo para Cursor, Claude Code y cualquier LLM
+# Versión 2.0 — Abril 2026
+# Founder: Manuel Guillén — Nebulabs, Panamá
+
+---
+
+## 1. QUÉ ES PORTRANT
+
+Portrant AI es el Sistema Operativo del Freight Forwarder latinoamericano.
+Automatiza la operación completa de una agencia de carga desde la cotización
+hasta el cobro. El agente AI opera de forma autónoma en WhatsApp y Email,
+respondiendo en menos de 90 segundos lo que antes tomaba 30-45 minutos.
+
+Mercado objetivo: freight forwarders de 5-50 empleados en Panamá (primero),
+Colombia y México (después). Sin TMS, sin equipo técnico, operan con Excel,
+WhatsApp y email.
+
+---
+
+## 2. EL PROBLEMA QUE RESUELVE
+
+Un freight forwarder panameño pierde 113 minutos por embarque en tareas
+manuales. 50+ emails diarios. 30% de la jornada en email. La operación
+entera es reactiva, lenta y no escala.
+
+Los 7 dolores en orden de urgencia:
+1. Cotizaciones tardías — 30-45 min por cotización, el primero en responder gana
+2. Tracking manual — 15-20 min por consulta, solo en horario laboral
+3. Procesamiento de documentos — 45-60 min por embarque (BL, invoice, packing list)
+4. Booking con navieras — 20-30 min llenando formularios repetitivos
+5. Facturación — 30-45 min por embarque con errores frecuentes
+6. Aduana — 2-4 horas por embarque (SICE/ANA Panamá)
+7. Sin atención fuera de horario laboral
+
+---
+
+## 3. STACK TECNOLÓGICO DEFINITIVO
+
+### Lenguaje: TypeScript para todo + Mastra como framework de agentes
+
+Una sola base de código. El mismo lenguaje en el servidor, el agente y
+el frontend. El runtime de agentes se construye con Mastra en TypeScript
+para estandarizar herramientas, workflows y memoria en una sola capa.
+
+### Estructura del proyecto
+
+```
+portrant/
+├── src/
+│   ├── channels/
+│   │   ├── imap.poller.ts        ← polling email cada 60s
+│   │   ├── whatsapp.listener.ts  ← WhatsApp Web JS listener
+│   │   └── email.sender.ts       ← nodemailer para respuestas
+│   ├── normalizer/
+│   │   └── index.ts              ← convierte canales → NormalizedMessage
+│   ├── mastra/
+│   │   ├── index.ts              ← inicializa runtime Mastra
+│   │   ├── workflows/
+│   │   │   └── message.workflow.ts ← flujo channels → normalizer → agents
+│   │   ├── agents/
+│   │   │   ├── classifier.agent.ts
+│   │   │   ├── quote.agent.ts
+│   │   │   ├── tracking.agent.ts
+│   │   │   ├── document.agent.ts
+│   │   │   └── support.agent.ts
+│   │   └── tools/
+│   │       ├── rates.tool.ts
+│   │       ├── tracking.tool.ts
+│   │       ├── shipment.tool.ts
+│   │       ├── document.tool.ts
+│   │       └── escalate.tool.ts
+│   ├── db/
+│   │   └── supabase.client.ts    ← todas las queries a DB
+│   ├── jobs/
+│   │   ├── tracking.job.ts       ← actualiza tracking cada 4h
+│   │   ├── followup.job.ts       ← follow-up cotizaciones 48h
+│   │   └── eta.job.ts            ← alertas proactivas de ETA
+│   └── index.ts                  ← entry point
+├── .env
+├── .cursorrules
+└── package.json
+```
+
+### Dependencias principales
+
+```json
+{
+  "dependencies": {
+    "@mastra/core": "latest",
+    "@mastra/memory": "latest",
+    "@mastra/loggers": "latest",
+    "@anthropic-ai/sdk": "latest",
+    "@supabase/supabase-js": "latest",
+    "whatsapp-web.js": "latest",
+    "imapflow": "latest",
+    "mailparser": "latest",
+    "nodemailer": "latest",
+    "node-cron": "latest",
+    "zod": "latest"
+  },
+  "devDependencies": {
+    "typescript": "latest",
+    "tsx": "latest",
+    "@types/node": "latest",
+    "@types/nodemailer": "latest"
+  }
+}
+```
+
+### Modelos de Anthropic
+
+- Clasificador: claude-haiku-4-5-20251001 (rápido, $0.00025/1K tokens)
+- Agente principal: claude-sonnet-4-6 (razonamiento, $3/1M tokens)
+- Documentos: claude-sonnet-4-6 con vision (procesa imágenes y PDFs)
+
+### Regla de arquitectura con Mastra
+
+- Los agentes y workflows se implementan en `src/mastra/*`
+- El entrypoint de ejecución del agente vive en `src/mastra/workflows/message.workflow.ts`
+- Cada tool de negocio debe registrarse como tool de Mastra con `zod` input schema
+- Flujo recomendado: `channels -> normalizer -> mastra workflow -> response router`
+
+---
+
+## 4. VARIABLES DE ENTORNO REQUERIDAS
+
+```env
+# Anthropic
+ANTHROPIC_API_KEY=
+
+# Supabase
+SUPABASE_URL=
+SUPABASE_SERVICE_KEY=
+SUPABASE_ANON_KEY=
+
+# Email IMAP + SMTP
+IMAP_HOST=imap.gmail.com
+IMAP_PORT=993
+IMAP_USER=
+IMAP_PASS=
+
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=
+SMTP_PASS=
+
+# Tracking
+JSONCARGO_API_KEY=
+
+# App
+NODE_ENV=development
+PORT=3000
+```
+
+---
+
+## 5. EL FLUJO COMPLETO
+
+```
+CLIENTE MANDA MENSAJE (email o WhatsApp)
+              |
+              v
+        CHANNEL LISTENER
+        ├── IMAP poller: checkEmails() cada 60s
+        └── WhatsApp Web JS: client.on('message')
+              |
+              v
+        NORMALIZER
+        Convierte cualquier canal a NormalizedMessage
+        Carga client_config y contact_history desde Supabase
+              |
+              v
+        GUARDIA DE IDEMPOTENCIA
+        isAlreadyProcessed(message_id) → skip si ya se procesó
+        markProcessed(message_id) → antes de correr el agente
+              |
+              v
+        CLASSIFIER (claude-haiku)
+        Detecta intent: quote_request | tracking_query |
+                        document_received | support | booking_confirm
+        Extrae parámetros: origen, destino, tipo, peso, container#
+              |
+         ─────┼──────────────────────────────────
+         |         |         |         |         |
+         v         v         v         v         v
+      QUOTE    TRACKING   DOCUMENT  SUPPORT   BOOKING
+      AGENT     AGENT      AGENT     AGENT     AGENT
+      (WF1)    (WF4)      (WF3)    (WF7)     (WF2)
+         |         |         |         |         |
+         └─────────┴─────────┴─────────┴─────────┘
+                             |
+                             v
+                        SUPABASE
+                  guarda quote + historial + docs
+                             |
+                             v
+                     RESPONSE ROUTER
+                  responde por el mismo canal
+                  ├── email → nodemailer.sendMail()
+                  └── whatsapp → client.sendMessage()
+```
+
+---
+
+## 6. EL NORMALIZED MESSAGE — TIPO CENTRAL
+
+```typescript
+interface Attachment {
+  type: 'image' | 'document' | 'audio'
+  filename?: string
+  mime_type: string
+  data: string        // base64
+  size?: number
+}
+
+interface ConversationMessage {
+  role: 'user' | 'assistant'
+  content: string
+  timestamp: Date
+}
+
+interface NormalizedMessage {
+  client_id: string
+  channel: 'email' | 'whatsapp'
+  thread_id: string
+  from: string
+  from_name?: string
+  content: string
+  subject?: string
+  attachments: Attachment[]
+  timestamp: Date
+  message_id: string
+  raw: unknown
+  client_config: ClientConfig
+  contact_history: ConversationMessage[]
+}
+```
+
+### Cómo se construye el thread_id
+
+```typescript
+// WhatsApp: número del contacto identifica el hilo
+const threadId = `wa_${clientId}_${contactNumber}`
+
+// Email: usa In-Reply-To si existe, o messageId si es nuevo
+const threadId = `email_${clientId}_${inReplyTo || messageId}`
+
+// NUNCA uses message_id como thread_id
+// Cada mensaje sería un hilo nuevo y el agente pierde contexto
+```
+
+---
+
+## 7. EL NORMALIZER — src/normalizer/index.ts
+
+Hace exactamente tres cosas:
+1. Convierte el formato del canal al NormalizedMessage estándar
+2. Carga el client_config desde Supabase (tarifas, márgenes, config)
+3. Carga el contact_history (últimos 10 mensajes del hilo)
+
+NO toma decisiones. NO clasifica. NO llama al agente. Solo convierte.
+
+```typescript
+export async function normalizeEmail(
+  parsed: ParsedMail,
+  clientId: string
+): Promise<NormalizedMessage> {
+  const from = parsed.from?.value[0]?.address || ''
+  const messageId = parsed.messageId || `email_${Date.now()}`
+  const threadId = `email_${clientId}_${parsed.inReplyTo || messageId}`
+
+  const attachments = (parsed.attachments || [])
+    .filter(a => a.contentType.includes('pdf') || a.contentType.includes('image'))
+    .map(a => ({
+      type: a.contentType.includes('image') ? 'image' : 'document',
+      filename: a.filename,
+      mime_type: a.contentType,
+      data: a.content.toString('base64'),
+      size: a.size
+    }))
+
+  const [clientConfig, contactHistory] = await Promise.all([
+    getClientById(clientId),
+    getContactHistory(clientId, threadId)
+  ])
+
+  return {
+    client_id: clientId,
+    channel: 'email',
+    thread_id: threadId,
+    from,
+    from_name: parsed.from?.value[0]?.name,
+    content: parsed.text || '',
+    subject: parsed.subject,
+    attachments,
+    timestamp: parsed.date || new Date(),
+    message_id: messageId,
+    raw: parsed,
+    client_config: clientConfig,
+    contact_history: contactHistory
+  }
+}
+
+export async function normalizeWhatsApp(
+  message: any,
+  clientId: string
+): Promise<NormalizedMessage | null> {
+  if (!message || message.isGroup) return null
+
+  const from = message.from.replace('@c.us', '')
+  const messageId = message.id._serialized
+  const threadId = `wa_${clientId}_${from}`
+
+  const attachments: Attachment[] = []
+  if (message.hasMedia) {
+    const media = await message.downloadMedia()
+    if (media) {
+      attachments.push({
+        type: media.mimetype.includes('image') ? 'image' : 'document',
+        filename: media.filename,
+        mime_type: media.mimetype,
+        data: media.data
+      })
+    }
+  }
+
+  const [clientConfig, contactHistory] = await Promise.all([
+    getClientById(clientId),
+    getContactHistory(clientId, threadId)
+  ])
+
+  return {
+    client_id: clientId,
+    channel: 'whatsapp',
+    thread_id: threadId,
+    from,
+    from_name: message._data?.notifyName,
+    content: message.body || '',
+    attachments,
+    timestamp: new Date(message.timestamp * 1000),
+    message_id: messageId,
+    raw: message,
+    client_config: clientConfig,
+    contact_history: contactHistory
+  }
+}
+```
+
+---
+
+## 8. EL CLASSIFIER — src/agent/classifier.ts
+
+```typescript
+type Intent =
+  | 'quote_request'
+  | 'tracking_query'
+  | 'document_received'
+  | 'booking_confirm'
+  | 'support'
+
+interface Classification {
+  intent: Intent
+  confidence: number
+  params: {
+    origin?: string
+    destination?: string
+    cargo_type?: 'FCL_20' | 'FCL_40' | 'FCL_40HC' | 'LCL' | 'AIR'
+    weight_kg?: number
+    volume_cbm?: number
+    includes_customs?: boolean
+    container_number?: string
+    bl_number?: string
+    document_type?: string
+  }
+  missing_params: string[]
+}
+
+const CLASSIFIER_SYSTEM = `Eres un clasificador de mensajes para una agencia de carga en Panamá.
+Responde SOLO con JSON válido, sin texto adicional.
+
+Intents disponibles:
+- quote_request: el cliente pide precio de flete
+- tracking_query: pregunta por el estado de su carga
+- document_received: adjuntó o menciona un documento logístico
+- booking_confirm: acepta una cotización previa
+- support: cualquier otra consulta
+
+Extrae los parámetros que puedas del mensaje.
+Rutas comunes: Miami-Colón, Shanghai-Balboa, Buenaventura-Colón`
+
+export async function classify(content: string): Promise<Classification> {
+  const client = new Anthropic()
+
+  const response = await client.messages.create({
+    model: 'claude-haiku-4-5-20251001',
+    max_tokens: 512,
+    system: CLASSIFIER_SYSTEM,
+    messages: [{ role: 'user', content }]
+  })
+
+  const text = response.content.find(b => b.type === 'text')?.text || '{}'
+
+  try {
+    return JSON.parse(text)
+  } catch {
+    return { intent: 'support', confidence: 0.5, params: {}, missing_params: [] }
+  }
+}
+```
+
+---
+
+## 9. EL AGENTIC LOOP — patrón central de todos los agentes
+
+```typescript
+async function runAgentLoop(
+  systemPrompt: string,
+  userMessage: string,
+  tools: Anthropic.Tool[],
+  history: ConversationMessage[],
+  executeTool: (name: string, input: any) => Promise<string>
+): Promise<string> {
+
+  const client = new Anthropic()
+
+  const messages: Anthropic.MessageParam[] = [
+    ...history.map(m => ({ role: m.role, content: m.content })),
+    { role: 'user', content: userMessage }
+  ]
+
+  let response = await client.messages.create({
+    model: 'claude-sonnet-4-6',
+    max_tokens: 1024,
+    system: systemPrompt,
+    tools,
+    messages
+  })
+
+  while (response.stop_reason === 'tool_use') {
+    const toolBlock = response.content.find(
+      b => b.type === 'tool_use'
+    ) as Anthropic.ToolUseBlock
+
+    const result = await executeTool(toolBlock.name, toolBlock.input)
+
+    messages.push({ role: 'assistant', content: response.content })
+    messages.push({
+      role: 'user',
+      content: [{
+        type: 'tool_result',
+        tool_use_id: toolBlock.id,
+        content: result
+      }]
+    })
+
+    response = await client.messages.create({
+      model: 'claude-sonnet-4-6',
+      max_tokens: 1024,
+      system: systemPrompt,
+      tools,
+      messages
+    })
+  }
+
+  const textBlock = response.content.find(b => b.type === 'text') as Anthropic.TextBlock
+  return textBlock?.text || 'Disculpa, tuve un problema. Un ejecutivo te atenderá pronto.'
+}
+```
+
+---
+
+## 10. TOOLS DEL QUOTE AGENT
+
+```typescript
+const QUOTE_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'lookup_rate',
+    description: 'Busca la tarifa para una ruta en la tabla de rates del cliente. Si no hay rate, devuelve null.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        origin:      { type: 'string' },
+        destination: { type: 'string' },
+        cargo_type:  { type: 'string', enum: ['FCL_20','FCL_40','FCL_40HC','LCL','AIR'] }
+      },
+      required: ['origin', 'destination', 'cargo_type']
+    }
+  },
+  {
+    name: 'calculate_total',
+    description: 'Calcula el total aplicando márgenes y surcharges.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        base_rate:        { type: 'number' },
+        weight_kg:        { type: 'number' },
+        volume_cbm:       { type: 'number' },
+        margin_percent:   { type: 'number' },
+        includes_customs: { type: 'boolean' }
+      },
+      required: ['base_rate', 'margin_percent']
+    }
+  },
+  {
+    name: 'save_quote',
+    description: 'Registra la cotización en la base de datos.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        origin:        { type: 'string' },
+        destination:   { type: 'string' },
+        cargo_type:    { type: 'string' },
+        breakdown:     { type: 'object' },
+        total_usd:     { type: 'number' },
+        validity_days: { type: 'integer' }
+      },
+      required: ['origin', 'destination', 'cargo_type', 'breakdown', 'total_usd']
+    }
+  },
+  {
+    name: 'request_missing_info',
+    description: 'Solicita info faltante al cliente en un solo mensaje.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        message: { type: 'string' }
+      },
+      required: ['message']
+    }
+  }
+]
+```
+
+---
+
+## 11. TOOLS DEL SUPPORT AGENT
+
+```typescript
+const SUPPORT_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'get_active_shipments',
+    description: 'Lista todos los embarques activos del cliente.',
+    input_schema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'get_shipment_details',
+    description: 'Detalle completo de un embarque por container#, BL# o referencia.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' }
+      },
+      required: ['query']
+    }
+  },
+  {
+    name: 'get_quote_history',
+    description: 'Busca cotizaciones anteriores del cliente.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', enum: ['all','sent','accepted','expired'] },
+        limit:  { type: 'integer' }
+      }
+    }
+  },
+  {
+    name: 'send_document',
+    description: 'Envía un documento al cliente (BL, invoice, etc.).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        document_id: { type: 'string' },
+        message:     { type: 'string' }
+      },
+      required: ['document_id']
+    }
+  },
+  {
+    name: 'escalate_to_human',
+    description: 'Escala a ejecutivo humano. Usar cuando: queja seria, situación compleja, cliente pide persona, mercancía dañada.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        reason:  { type: 'string' },
+        urgency: { type: 'string', enum: ['low','medium','high','critical'] },
+        summary: { type: 'string' }
+      },
+      required: ['reason', 'urgency', 'summary']
+    }
+  }
+]
+```
+
+---
+
+## 12. EL ORCHESTRATOR — src/agent/orchestrator.ts
+
+```typescript
+export async function handleMessage(
+  normalized: NormalizedMessage
+): Promise<string> {
+
+  // 1. Idempotencia
+  if (await isAlreadyProcessed(normalized.message_id)) return ''
+  await markProcessed(normalized.message_id, normalized.client_id)
+
+  // 2. Rate limiting
+  if (isRateLimited(normalized.client_id)) {
+    return 'Estamos procesando tu mensaje anterior. Un momento por favor.'
+  }
+
+  // 3. Clasificar
+  const classification = await classify(normalized.content)
+
+  // 4. Rutear
+  let response: string
+
+  try {
+    switch (classification.intent) {
+      case 'quote_request':
+        response = await quoteAgent.run(normalized, classification.params)
+        break
+      case 'tracking_query':
+        response = await trackingAgent.run(normalized, classification.params)
+        break
+      case 'document_received':
+        response = await documentAgent.run(normalized)
+        break
+      case 'booking_confirm':
+        response = await bookingAgent.run(normalized, classification.params)
+        break
+      default:
+        response = await supportAgent.run(normalized)
+    }
+  } catch (error) {
+    log('error', 'agent_failed', {
+      client_id: normalized.client_id,
+      intent: classification.intent,
+      error: error.message
+    })
+    response = 'Disculpa, tuve un inconveniente. Un ejecutivo te atenderá pronto.'
+  }
+
+  // 5. Guardar historial
+  await saveExchange(
+    normalized.client_id,
+    normalized.thread_id,
+    normalized.content,
+    response
+  )
+
+  return response
+}
+```
+
+---
+
+## 13. IMAP POLLER — src/channels/imap.poller.ts
+
+```typescript
+async function checkEmails(config: ImapConfig): Promise<void> {
+  const client = new ImapFlow({
+    host: config.host,
+    port: config.port,
+    secure: true,
+    auth: { user: config.user, pass: config.pass },
+    logger: false
+  })
+
+  try {
+    await client.connect()
+    await client.mailboxOpen('INBOX')
+
+    const since = new Date(Date.now() - 60 * 60 * 1000)
+
+    for await (const msg of client.fetch(
+      { unseen: true, since },
+      { source: true, uid: true }
+    )) {
+      const parsed = await simpleParser(msg.source)
+      const messageId = parsed.messageId
+
+      if (!messageId || await isAlreadyProcessed(messageId)) continue
+
+      await client.messageFlagsAdd({ uid: msg.uid }, ['\\Seen'])
+
+      const normalized = await normalizeEmail(parsed, config.client_id)
+      const response = await handleMessage(normalized)
+
+      if (response) {
+        await sendEmail({
+          from: config.user,
+          to: parsed.from?.value[0]?.address || '',
+          subject: `Re: ${parsed.subject || 'Tu consulta'}`,
+          text: response,
+          inReplyTo: messageId
+        })
+      }
+    }
+
+    await client.logout()
+
+  } catch (error) {
+    log('error', 'imap_error', { client_id: config.client_id, error: error.message })
+    try { await client.logout() } catch {}
+  }
+}
+
+export function startPolling(config: ImapConfig): NodeJS.Timeout {
+  checkEmails(config)
+  return setInterval(() => checkEmails(config), 60_000)
+}
+
+export async function startAllPollers(configs: ImapConfig[]): Promise<void> {
+  for (const [i, config] of configs.entries()) {
+    setTimeout(() => startPolling(config), i * 5_000)
+  }
+}
+```
+
+---
+
+## 14. WHATSAPP LISTENER — src/channels/whatsapp.listener.ts
+
+PROTOTIPO: WhatsApp Web JS (no oficial, riesgo de ban)
+PRODUCCIÓN: Migrar a WhatsApp Cloud API oficial de Meta
+
+```typescript
+export function startWhatsApp(clientId: string): Client {
+  const client = new Client({
+    authStrategy: new LocalAuth({ clientId }),
+    puppeteer: {
+      headless: true,
+      args: ['--no-sandbox', '--disable-setuid-sandbox']
+    }
+  })
+
+  client.on('qr', qr => {
+    qrcode.generate(qr, { small: true })
+  })
+
+  client.on('message', async msg => {
+    if (msg.isGroup || msg.fromMe) return
+
+    const normalized = await normalizeWhatsApp(msg, clientId)
+    if (!normalized) return
+
+    const response = await handleMessage(normalized)
+    if (response) await client.sendMessage(msg.from, response)
+  })
+
+  client.on('disconnected', () => {
+    setTimeout(() => client.initialize(), 5_000)
+  })
+
+  client.initialize()
+  return client
+}
+```
+
+---
+
+## 15. MODELO DE DATOS SUPABASE
+
+```sql
+CREATE TABLE clients (
+  id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_name TEXT NOT NULL,
+  plan         TEXT CHECK (plan IN ('starter','growth','enterprise')),
+  config       JSONB DEFAULT '{}',
+  active       BOOLEAN DEFAULT true,
+  created_at   TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE conversations (
+  id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  client_id     UUID REFERENCES clients(id),
+  channel       TEXT CHECK (channel IN ('email','whatsapp','portal')),
+  thread_id     TEXT NOT NULL UNIQUE,
+  contact_from  TEXT,
+  status        TEXT DEFAULT 'active',
+  last_activity TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE messages (
+  id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  client_id  UUID REFERENCES clients(id),
+  thread_id  TEXT NOT NULL,
+  role       TEXT CHECK (role IN ('user','assistant')),
+  content    TEXT,
+  intent     TEXT,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE quotes (
+  id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  client_id     UUID REFERENCES clients(id),
+  thread_id     TEXT,
+  origin        TEXT,
+  destination   TEXT,
+  cargo_type    TEXT,
+  weight_kg     NUMERIC,
+  volume_cbm    NUMERIC,
+  breakdown     JSONB,
+  total_usd     NUMERIC,
+  validity_days INTEGER DEFAULT 7,
+  status        TEXT DEFAULT 'sent'
+                CHECK (status IN ('sent','accepted','rejected','expired')),
+  created_at    TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE shipments (
+  id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  client_id        UUID REFERENCES clients(id),
+  reference        TEXT,
+  booking_number   TEXT,
+  bl_number        TEXT,
+  container_number TEXT,
+  carrier          TEXT,
+  vessel           TEXT,
+  origin_port      TEXT,
+  destination_port TEXT,
+  etd              TIMESTAMPTZ,
+  eta              TIMESTAMPTZ,
+  status           TEXT DEFAULT 'booked',
+  tracking_data    JSONB,
+  last_tracking_update TIMESTAMPTZ,
+  created_at       TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE documents (
+  id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  client_id         UUID REFERENCES clients(id),
+  shipment_id       UUID REFERENCES shipments(id),
+  type              TEXT,
+  storage_url       TEXT,
+  extracted_data    JSONB,
+  validation_status TEXT DEFAULT 'pending',
+  created_at        TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE processed_messages (
+  message_id   TEXT PRIMARY KEY,
+  client_id    UUID REFERENCES clients(id),
+  processed_at TIMESTAMPTZ DEFAULT now()
+);
+
+ALTER TABLE clients ENABLE ROW LEVEL SECURITY;
+ALTER TABLE conversations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE quotes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE shipments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
+ALTER TABLE processed_messages ENABLE ROW LEVEL SECURITY;
+```
+
+### Seed de prueba
+
+```sql
+INSERT INTO clients (company_name, plan, config) VALUES (
+  'Colón Logistics S.A.',
+  'starter',
+  '{
+    "margin_percent": 15,
+    "common_routes": ["Miami-Colón", "Shanghai-Balboa"],
+    "preferred_carriers": ["MSC", "Maersk"],
+    "rates": [
+      {
+        "origin": "miami", "destination": "colon",
+        "cargo_type": "FCL_20", "base_rate_usd": 1200,
+        "handling_origin": 150, "handling_destination": 120, "bl_fee": 75
+      },
+      {
+        "origin": "miami", "destination": "colon",
+        "cargo_type": "FCL_40", "base_rate_usd": 1800,
+        "handling_origin": 150, "handling_destination": 120, "bl_fee": 75
+      },
+      {
+        "origin": "miami", "destination": "colon",
+        "cargo_type": "LCL", "base_rate_per_cbm": 65,
+        "handling_origin": 150, "handling_destination": 120, "bl_fee": 75
+      }
+    ]
+  }'
+);
+```
+
+---
+
+## 16. REGLAS CRÍTICAS — LEER ANTES DE ESCRIBIR CUALQUIER LÍNEA
+
+### Multi-tenancy — LA MÁS IMPORTANTE
+- SIEMPRE client_id en todas las queries a Supabase
+- NUNCA query sin filtrar por client_id
+- RLS activado en todas las tablas desde el día 1
+- Service key solo en backend, nunca expuesta al cliente
+
+### Idempotencia
+- isAlreadyProcessed() ANTES de correr el agente
+- markProcessed() ANTES de correr el agente (no después)
+- Si el agente falla, el mensaje no se reprocesa
+
+### WhatsApp (cuando migres a Cloud API)
+- HTTP 200 en menos de 5 segundos siempre
+- NUNCA procesar en el webhook handler directamente
+- Responde 200 inmediato, procesa con setImmediate
+
+### Historial
+- Cargar últimos 10 mensajes antes de llamar al LLM
+- Guardar intercambio DESPUÉS de que el agente responde
+- thread_id mal definido = agente sin memoria
+
+### Error handling
+- Nunca catch vacío
+- Cliente siempre recibe respuesta amable
+- Errores logueados con client_id y thread_id
+
+### Variables de entorno
+- NUNCA credenciales en el código
+- Validar todas al arrancar el servidor
+- Si falta una, el servidor no arranca
+
+### Rate limiting
+- Máximo 20 mensajes/minuto por cliente
+- MVP: mapa en memoria. Producción: Redis
+
+---
+
+## 17. ORDEN DE CONSTRUCCIÓN
+
+```
+DÍA 1: Setup + Supabase
+  - Proyecto Node.js + TypeScript
+  - Instalar dependencias
+  - Validar env vars al arrancar
+  - Crear tablas + RLS
+  - Seed cliente de prueba
+  - Logger estructurado
+
+DÍA 2: IMAP + Normalizer
+  - imapflow conectado
+  - normalizeEmail() funcionando
+  - Loguear emails sin agente todavía
+  - Verificar adjuntos
+
+DÍA 3: Classifier
+  - classify() con haiku
+  - Testear 20 mensajes de prueba
+  - Ajustar prompt para español logístico panameño
+  - Verificar fallback a 'support'
+
+DÍA 4: Quote Agent
+  - Tarifas hardcodeadas en memoria
+  - Agentic loop con tool use
+  - Test: "cotiza FCL 40 Miami Colón" → cotización correcta
+  - Test: "cotiza un embarque" → solicita datos faltantes
+
+DÍA 5: Email Sender + ciclo completo
+  - nodemailer conectado
+  - Ciclo completo: email entra → agente cotiza → respuesta sale
+  - Test end-to-end con email real
+
+DÍA 6: Support Agent + Tracking Agent
+  - Support Agent con tools básicas
+  - Tracking Agent con JSONCargo free tier
+
+DÍA 7: Supabase completo + WhatsApp
+  - Tarifas reales desde Supabase
+  - Guardar historial de conversaciones
+  - Registrar cotizaciones
+  - WhatsApp Web JS funcionando
+  - Mismo agente en email Y WhatsApp
+
+SEMANA 2:
+  - Document Agent con Claude Vision
+  - Jobs proactivos
+  - Pulir con casos reales
+  - Demo con cliente
+
+MES 2+:
+  - Booking Agent
+  - WhatsApp Cloud API oficial
+  - Dashboard Next.js
+  - Facturación
+
+MES 3+:
+  - Customs Agent SICE/ANA
+  - Portal cliente final
+  - Módulo finanzas
+```
+
+---
+
+## 18. COSTO MENSUAL MVP
+
+```
+Anthropic API haiku (clasificar): ~$0.10/mes
+Anthropic API sonnet (agente):    ~$0.30/mes
+Supabase:                         $0 (free tier)
+Servidor Railway:                 $5/mes
+JSONCargo tracking:               $0 (free tier)
+nodemailer:                       $0
+
+TOTAL MVP:     ~$6/mes
+PRECIO CLIENTE: $500/mes
+MARGEN BRUTO:   98%
+```
+
+---
+
+## 19. CONTEXTO DEL MERCADO PANAMEÑO
+
+Rutas principales:
+- Miami → Colón (importación electrodomésticos, textiles, alimentos)
+- Shanghai → Balboa (importación maquinaria, electrónicos)
+- Buenaventura (Colombia) → Colón
+- Colón → Centroamérica LCL (reexportación ZLC)
+
+Navieras principales: MSC, Maersk, CMA CGM, Hapag-Lloyd
+Puertos: Balboa (Pacífico), Colón MIT (Atlántico), Manzanillo (Atlántico)
+Sistema aduanero: SICE — ANA (Autoridad Nacional de Aduana)
+Moneda: USD
+Canal principal: WhatsApp Business
+
+---
+
+## 20. LOS 7 WORKFLOWS Y SU FASE
+
+```
+WF1 — Cotización:        Semana 1 — CRÍTICO  — 95% ahorro tiempo
+WF4 — Tracking + 24/7:  Semana 1 — ALTO     — 100% tiempo reactivo
+WF3 — Documentos:       Semana 2 — CRÍTICO  — 90% ahorro tiempo
+WF7 — Atención cliente: Semana 1 — DIFERENCIADOR
+WF2 — Booking:          Mes 2    — ALTO     — 80% ahorro tiempo
+WF6 — Facturación:      Mes 2    — MEDIO    — 93% ahorro tiempo
+WF5 — Aduana SICE/ANA:  Mes 3    — ALTO     — 75% ahorro tiempo
+```
+
+---
+# FIN DEL CONTEXTO — PORTRANT AI v2.0
+# Nebulabs, Panamá — Abril 2026

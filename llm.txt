@@ -1,0 +1,963 @@
+# PORTRANT AI — LLM Context File
+# Documento de contexto completo para uso con Cursor, Claude, y cualquier LLM
+# Versión 1.0 — Abril 2026
+# Founder: Manuel Guillén — Nebulabs, Panamá
+
+---
+
+## QUÉ ES PORTRANT
+
+Portrant AI es el Sistema Operativo del Freight Forwarder latinoamericano. No es un chatbot de WhatsApp. Es una plataforma completa que automatiza la operación de una agencia de carga desde la cotización hasta el cobro, con un agente AI como capa central que opera de forma autónoma en WhatsApp, Email y Portal Web.
+
+La referencia correcta es GoFreight + Raft + Reform + HappyRobot combinados, pero construido específicamente para la PyME logística de LATAM: nativo en WhatsApp, en español, sin requerir que el cliente cambie nada de cómo opera hoy.
+
+El mercado objetivo son freight forwarders de 5-50 empleados en Panamá, Colombia y México que gestionan su operación con Excel, WhatsApp y email, sin TMS, sin equipo técnico, y perdiendo negocios por responder lento.
+
+---
+
+## EL PROBLEMA QUE RESUELVE
+
+Un freight forwarder panameño gasta en promedio 113 minutos procesando cada embarque en tareas manuales. El 30% de su jornada es email. Con 50+ emails diarios y decisiones críticas dependiendo de que el ejecutivo correcto esté disponible, la operación entera es reactiva, lenta y no escala.
+
+Los siete dolores principales en orden de urgencia:
+1. Cotizaciones tardías — 30-45 min por cotización, el que responde primero gana la venta
+2. Tracking manual — 15-20 min por consulta de status, solo en horario laboral
+3. Procesamiento de documentos — 45-60 min por embarque extrayendo datos de BLs, invoices, packing lists
+4. Booking con navieras — 20-30 min llenando formularios repetitivos
+5. Facturación — 30-45 min por embarque, con errores frecuentes de cargos olvidados
+6. Trámites aduaneros — 2-4 horas por embarque llenando declaraciones manualmente
+7. Atención al cliente — solo en horario laboral, clientes sin respuesta fuera de horas
+
+---
+
+## LOS SEIS MÓDULOS DE LA PLATAFORMA
+
+### Módulo 1 — Agente AI Central (MVP)
+Opera autónomamente en WhatsApp, Email y Portal. Cotiza, trackea, procesa documentos, notifica. Es el diferenciador y la puerta de entrada al producto.
+
+### Módulo 2 — CRM Logístico (Fase 2)
+Gestión de clientes importadores/exportadores, pipeline de cotizaciones kanban, historial completo, alertas comerciales. Alimentado automáticamente por el agente en cada interacción.
+
+### Módulo 3 — TMS Completo (Fase 2)
+Expedientes de embarques, tracking en vivo, repositorio de documentos, gestión de tareas, vista de excepciones. El corazón operativo de la plataforma.
+
+### Módulo 4 — Analytics e Inteligencia (Fase 3)
+Revenue por período, performance operativa, rentabilidad por embarque, inteligencia de mercado. El agente acumula los datos automáticamente en cada operación.
+
+### Módulo 5 — Finanzas y Contabilidad (Fase 3)
+Facturación automática, AP/AR, P&L por embarque, flujo de caja, integración DGI Panamá, factura electrónica.
+
+### Módulo 6 — Portal del Cliente Final (Fase 3)
+El importador/exportador ve su carga en tiempo real, descarga documentos, solicita cotizaciones. Branded con el logo del freight forwarder, nunca ve "Portrant".
+
+---
+
+## STACK TECNOLÓGICO COMPLETO
+
+### Decisión de lenguaje: TypeScript para todo
+TypeScript porque es el stack del founder (React, Next.js, Node), permite un solo lenguaje entre frontend y backend, el Anthropic SDK TypeScript está al mismo nivel que Python, y BullMQ es TypeScript nativo.
+
+### Monorepo: Turborepo
+```
+portrant/
+├── apps/
+│   ├── api/          # Fastify — API Server + Webhooks de WhatsApp + Email
+│   ├── web/          # Next.js 15 — Dashboard del freight forwarder
+│   └── portal/       # Next.js 15 — Portal del cliente final (importador)
+├── packages/
+│   ├── agent/        # Lógica de agentes con Anthropic SDK
+│   ├── database/     # Supabase client, queries tipadas, tipos compartidos
+│   ├── queue/        # BullMQ workers y definición de jobs
+│   ├── channels/     # Channel Normalizer: WhatsApp, Email, Portal
+│   ├── tools/        # Tools del agente: rate lookup, tracking, OCR, etc.
+│   └── ui/           # shadcn/ui components compartidos entre apps
+├── supabase/
+│   ├── migrations/   # Migraciones SQL en orden
+│   └── seed/         # Datos de prueba para desarrollo
+├── trigger/          # Jobs de Trigger.dev
+├── .cursorrules      # Reglas del proyecto para Cursor AI
+└── turbo.json
+```
+
+### Backend API — Fastify + Node.js
+- Fastify (no Express) — async nativo, más rápido, mejor tipado con TypeScript
+- Zod para validación de todos los inputs externos
+- Webhooks de WhatsApp en POST /webhook — debe responder 200 en menos de 5 segundos
+- Webhooks procesados de forma async via BullMQ
+
+### Frontend Dashboard — Next.js 15
+- App Router (no Pages Router)
+- Tailwind CSS para estilos
+- shadcn/ui como sistema de componentes base
+- Zustand para estado global de UI
+- React Query para data fetching con cache
+- TanStack Table para tablas complejas con filtering y sorting
+- Recharts para gráficos (AreaChart, BarChart, PieChart)
+- Supabase Realtime para actualizaciones en vivo sin polling
+- Lucide React para iconos
+- Fuente: Geist (Vercel)
+
+### Agente AI — Anthropic SDK TypeScript
+- claude-haiku-4-5-20251001 para clasificación de intención (rápido, barato, $0.00025/1K tokens)
+- claude-sonnet-4-6 para razonamiento del agente principal ($3/1M tokens)
+- claude-sonnet-4-6 con vision para procesamiento de documentos
+- Tool use nativo del Anthropic SDK (no LangChain, no LangGraph)
+- El contexto del cliente siempre se carga ANTES de llamar al LLM
+- Agentic loop: el agente llama tools hasta completar el objetivo
+
+### Message Queue — BullMQ + Redis
+- BullMQ sobre Redis en Railway
+- El webhook recibe el mensaje y lo encola inmediatamente (responde 200 al instante)
+- Los workers procesan de forma asíncrona
+- Tres niveles de prioridad: urgent (documentos con deadline), normal (cotizaciones), low (tracking proactivo)
+- Retry automático con backoff exponencial: 3 intentos
+- Dead letter queue para mensajes que fallan 3 veces → alerta al admin
+
+### Base de Datos — PostgreSQL via Supabase
+- PostgreSQL con pgvector para embeddings semánticos
+- Row Level Security (RLS) por client_id en TODAS las tablas
+- Supabase Auth para autenticación del dashboard
+- Supabase Storage para documentos (BLs, invoices, packing lists)
+- Supabase Realtime para actualizaciones en vivo en el dashboard
+
+### Jobs Programados — Trigger.dev
+- Tracking de todos los embarques activos cada 4 horas
+- Follow-ups automáticos de cotizaciones sin respuesta cada 48 horas
+- Alertas proactivas de ETA cuando hay cambios significativos
+- Recordatorios de facturas vencidas
+
+### Observabilidad
+- LangSmith para trazas del agente — reproduce exactamente qué decidió el agente
+- Sentry para errores de aplicación
+- PostHog para product analytics
+
+### Email
+-Imap
+
+### Deploy
+- Railway: API Fastify + Workers BullMQ + Redis (todo en un proyecto Railway)
+- Vercel: Next.js web + portal
+- Supabase: base de datos gestionada
+
+---
+
+## MODELO DE DATOS COMPLETO
+
+### Principio fundamental
+El client_id viaja en cada evento desde el webhook hasta la respuesta final. Row Level Security en PostgreSQL garantiza el aislamiento a nivel de base de datos.
+
+### Tablas
+
+```sql
+-- CLIENTS — El freight forwarder que paga por Portrant
+CREATE TABLE clients (
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_name    TEXT NOT NULL,
+  plan            TEXT CHECK (plan IN ('starter', 'growth', 'enterprise')),
+  config          JSONB DEFAULT '{}', -- tarifas, márgenes, rutas, preferencias, canales activos
+  whatsapp_number TEXT UNIQUE,
+  email_domain    TEXT,
+  stripe_customer_id TEXT,
+  active          BOOLEAN DEFAULT true,
+  created_at      TIMESTAMPTZ DEFAULT now(),
+  updated_at      TIMESTAMPTZ DEFAULT now()
+);
+
+-- CONTACTS — Personas que interactúan con el agente (clientes del FF)
+CREATE TABLE contacts (
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  client_id       UUID REFERENCES clients(id) ON DELETE CASCADE,
+  name            TEXT,
+  company         TEXT, -- empresa importadora/exportadora
+  whatsapp_number TEXT,
+  email           TEXT,
+  role            TEXT DEFAULT 'contact', -- owner | executive | contact
+  is_primary      BOOLEAN DEFAULT false,
+  notes           TEXT,
+  last_seen_at    TIMESTAMPTZ,
+  created_at      TIMESTAMPTZ DEFAULT now()
+);
+
+-- CONVERSATIONS — Hilo de conversación por canal y contacto
+CREATE TABLE conversations (
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  client_id       UUID REFERENCES clients(id) ON DELETE CASCADE,
+  contact_id      UUID REFERENCES contacts(id),
+  channel         TEXT CHECK (channel IN ('whatsapp', 'email', 'portal')),
+  thread_id       TEXT NOT NULL, -- identificador único del hilo en el canal
+  status          TEXT DEFAULT 'active' CHECK (status IN ('active', 'resolved', 'escalated')),
+  last_activity   TIMESTAMPTZ DEFAULT now(),
+  created_at      TIMESTAMPTZ DEFAULT now()
+);
+
+-- MESSAGES — Cada mensaje del hilo
+CREATE TABLE messages (
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  conversation_id UUID REFERENCES conversations(id) ON DELETE CASCADE,
+  client_id       UUID REFERENCES clients(id), -- denormalizado para RLS
+  role            TEXT CHECK (role IN ('user', 'agent', 'system')),
+  content         TEXT,
+  intent          TEXT, -- quote_request | tracking_query | document_received | booking_confirmation | complaint | general
+  extracted_params JSONB, -- parámetros extraídos del mensaje (origen, destino, peso, etc.)
+  attachments     JSONB, -- URLs y metadata de archivos adjuntos
+  agent_reasoning TEXT, -- razonamiento del agente (para debugging)
+  processed_at    TIMESTAMPTZ DEFAULT now(),
+  created_at      TIMESTAMPTZ DEFAULT now()
+);
+
+-- SHIPMENTS — El expediente de cada embarque
+CREATE TABLE shipments (
+  id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  client_id        UUID REFERENCES clients(id) ON DELETE CASCADE,
+  contact_id       UUID REFERENCES contacts(id),
+  reference        TEXT, -- referencia interna del freight forwarder
+  booking_number   TEXT,
+  bl_number        TEXT,
+  container_number TEXT,
+  carrier          TEXT, -- MSC | MAERSK | CMA_CGM | HAPAG | EVERGREEN | etc.
+  vessel           TEXT,
+  voyage           TEXT,
+  origin_port      TEXT,
+  destination_port TEXT,
+  etd              TIMESTAMPTZ, -- Estimated Time of Departure
+  atd              TIMESTAMPTZ, -- Actual Time of Departure
+  eta              TIMESTAMPTZ, -- Estimated Time of Arrival
+  ata              TIMESTAMPTZ, -- Actual Time of Arrival
+  status           TEXT DEFAULT 'quoted' CHECK (status IN (
+    'quoted', 'booking_requested', 'booked', 'cargo_received',
+    'in_transit', 'at_transhipment', 'at_destination_port',
+    'customs_in_progress', 'customs_cleared', 'delivered', 'cancelled'
+  )),
+  cargo            JSONB, -- { description, weight_kg, volume_cbm, packages, incoterm, hs_codes, special_requirements }
+  parties          JSONB, -- { shipper: {name, address, country}, consignee: {name, address, country}, notify_party: {} }
+  tracking_data    JSONB, -- última actualización de posición y eventos de la naviera
+  last_tracking_update TIMESTAMPTZ,
+  notes            TEXT,
+  created_at       TIMESTAMPTZ DEFAULT now(),
+  updated_at       TIMESTAMPTZ DEFAULT now()
+);
+
+-- QUOTES — Cotizaciones generadas por el agente
+CREATE TABLE quotes (
+  id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  client_id      UUID REFERENCES clients(id) ON DELETE CASCADE,
+  contact_id     UUID REFERENCES contacts(id),
+  shipment_id    UUID REFERENCES shipments(id),
+  origin         TEXT NOT NULL,
+  destination    TEXT NOT NULL,
+  cargo_type     TEXT CHECK (cargo_type IN ('FCL_20', 'FCL_40', 'FCL_40HC', 'LCL', 'AIR', 'ROAD')),
+  weight_kg      NUMERIC,
+  volume_cbm     NUMERIC,
+  carrier        TEXT,
+  breakdown      JSONB NOT NULL, -- [ { concept, amount_usd, notes } ]
+  total_usd      NUMERIC NOT NULL,
+  validity_days  INTEGER DEFAULT 7,
+  valid_until    DATE,
+  status         TEXT DEFAULT 'sent' CHECK (status IN ('draft', 'sent', 'accepted', 'rejected', 'expired')),
+  rejection_reason TEXT,
+  sent_via       TEXT, -- whatsapp | email | portal
+  created_at     TIMESTAMPTZ DEFAULT now(),
+  updated_at     TIMESTAMPTZ DEFAULT now()
+);
+
+-- DOCUMENTS — Documentos procesados por Claude Vision
+CREATE TABLE documents (
+  id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  shipment_id       UUID REFERENCES shipments(id),
+  client_id         UUID REFERENCES clients(id) ON DELETE CASCADE,
+  contact_id        UUID REFERENCES contacts(id),
+  type              TEXT CHECK (type IN (
+    'bill_of_lading', 'house_bl', 'commercial_invoice',
+    'packing_list', 'arrival_notice', 'certificate_of_origin',
+    'customs_declaration', 'permit', 'other'
+  )),
+  original_filename TEXT,
+  storage_url       TEXT NOT NULL, -- Supabase Storage URL
+  file_size_bytes   INTEGER,
+  mime_type         TEXT,
+  extracted_data    JSONB, -- datos estructurados extraídos por Claude Vision
+  validation_status TEXT DEFAULT 'pending' CHECK (validation_status IN (
+    'pending', 'valid', 'discrepancies_found', 'invalid', 'manual_review'
+  )),
+  discrepancies     JSONB, -- [ { field, expected, found, severity } ]
+  processed_at      TIMESTAMPTZ,
+  created_at        TIMESTAMPTZ DEFAULT now()
+);
+
+-- INVOICES — Facturas del FF a sus clientes
+CREATE TABLE invoices (
+  id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  shipment_id    UUID REFERENCES shipments(id),
+  client_id      UUID REFERENCES clients(id) ON DELETE CASCADE,
+  contact_id     UUID REFERENCES contacts(id),
+  invoice_number TEXT UNIQUE,
+  line_items     JSONB NOT NULL, -- [ { description, quantity, unit_price, total, concept_type } ]
+  subtotal       NUMERIC NOT NULL,
+  taxes          NUMERIC DEFAULT 0,
+  total_usd      NUMERIC NOT NULL,
+  currency       TEXT DEFAULT 'USD',
+  status         TEXT DEFAULT 'draft' CHECK (status IN ('draft', 'sent', 'overdue', 'paid', 'cancelled')),
+  due_date       DATE,
+  paid_at        TIMESTAMPTZ,
+  payment_method TEXT,
+  notes          TEXT,
+  created_at     TIMESTAMPTZ DEFAULT now(),
+  updated_at     TIMESTAMPTZ DEFAULT now()
+);
+
+-- RATES — Tabla de tarifas del cliente (alternativa a config JSONB)
+CREATE TABLE rates (
+  id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  client_id      UUID REFERENCES clients(id) ON DELETE CASCADE,
+  origin         TEXT NOT NULL,
+  destination    TEXT NOT NULL,
+  cargo_type     TEXT NOT NULL,
+  carrier        TEXT,
+  base_rate_usd  NUMERIC NOT NULL,
+  currency       TEXT DEFAULT 'USD',
+  valid_from     DATE,
+  valid_until    DATE,
+  surcharges     JSONB DEFAULT '[]', -- [ { name, amount_usd, type: fixed|percent } ]
+  margin_percent NUMERIC DEFAULT 15,
+  notes          TEXT,
+  active         BOOLEAN DEFAULT true,
+  created_at     TIMESTAMPTZ DEFAULT now()
+);
+
+-- EMBEDDINGS — Memoria semántica del agente
+CREATE TABLE embeddings (
+  id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  client_id    UUID REFERENCES clients(id) ON DELETE CASCADE,
+  entity_type  TEXT CHECK (entity_type IN ('quote', 'document', 'conversation', 'shipment', 'rate')),
+  entity_id    UUID,
+  content      TEXT NOT NULL,
+  embedding    VECTOR(1536), -- pgvector, compatible con text-embedding-3-small de OpenAI
+  created_at   TIMESTAMPTZ DEFAULT now()
+);
+
+-- JOBS_LOG — Log de todas las acciones del agente
+CREATE TABLE jobs_log (
+  id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  client_id    UUID REFERENCES clients(id),
+  job_type     TEXT NOT NULL, -- tracking_update | quote_sent | document_processed | followup_sent | alert_sent
+  status       TEXT CHECK (status IN ('success', 'failed', 'partial')),
+  input        JSONB,
+  result       JSONB,
+  error        TEXT,
+  executed_at  TIMESTAMPTZ DEFAULT now(),
+  duration_ms  INTEGER
+);
+```
+
+### Row Level Security (RLS)
+```sql
+-- Activar RLS en todas las tablas
+ALTER TABLE clients ENABLE ROW LEVEL SECURITY;
+ALTER TABLE contacts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE conversations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE shipments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE quotes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
+ALTER TABLE invoices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rates ENABLE ROW LEVEL SECURITY;
+ALTER TABLE embeddings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE jobs_log ENABLE ROW LEVEL SECURITY;
+
+-- Política ejemplo para shipments
+CREATE POLICY "Users see own client shipments"
+ON shipments FOR ALL
+USING (client_id = (SELECT client_id FROM users WHERE id = auth.uid()));
+```
+
+---
+
+## LOS SEIS AGENTES ESPECIALIZADOS
+
+### Agente 1 — Quote Agent (Prioridad crítica, MVP semana 1)
+
+Propósito: recibir solicitudes de cotización por cualquier canal, extraer parámetros, consultar tarifas, calcular precio total y enviar la cotización en menos de 90 segundos.
+
+Tools que usa:
+- lookup_rate(origin, destination, cargo_type, carrier?) → trae el rate de la tabla rates en Supabase
+- calculate_lcl(weight_kg, volume_cbm, base_rate_per_cbm, margin_percent) → aplica criterio W/M
+- get_surcharges(client_id, route, month) → trae surcharges activos del mes
+- save_quote(client_id, contact_id, breakdown, total_usd) → registra en DB
+- send_response(conversation_id, message) → envía por el canal correcto
+
+System prompt incluye:
+- Contexto del cliente (company_name, config, tarifas activas)
+- Historial de los últimos 10 mensajes del hilo
+- Instrucciones de formato: cotización desglosada, validez 7 días, en español
+- Instrucción de tono: profesional pero cálido, como un ejecutivo senior
+
+Ejemplo de cotización generada:
+```
+Buenos días, Mario. Aquí tu cotización para el embarque LCL Miami → Colón:
+
+📦 Mercancía: Electrodomésticos (3 pallets)
+⚖️ Peso: 1,200 kg | Volumen: 8 CBM
+
+💰 Desglose:
+• Flete marítimo LCL: $480
+• Handling origen Miami: $150
+• Handling destino Colón: $120
+• BL Fee: $75
+• Fuel Surcharge: $65
+• Tramitación aduanera: $200
+• Entrega local Colón: $80
+
+Total: $1,170 USD
+Validez: 7 días (hasta 19 de abril)
+Incluye: puerta a puerta con aduana
+
+¿Procedemos? 🚢
+```
+
+### Agente 2 — Tracking Agent (Prioridad alta, MVP semana 1)
+
+Propósito: responder consultas de status en tiempo real a cualquier hora y enviar alertas proactivas en hitos clave.
+
+Tools que usa:
+- find_shipment_by_query(client_id, query) → busca por container#, BL#, o nombre del cliente
+- track_container(container_number, carrier) → consulta API de naviera o SeaRates/Terminal49
+- get_vessel_position(vessel_name) → posición AIS via MarineTraffic
+- detect_delay(shipment_id, current_eta) → compara vs ETA esperado
+- send_proactive_alert(contact_id, message) → notificación sin que el cliente pregunte
+- update_tracking_data(shipment_id, tracking_data) → actualiza el expediente
+
+Corre proactivamente cada 4 horas via Trigger.dev para todos los embarques activos.
+
+### Agente 3 — Document Agent (Prioridad crítica, MVP semana 2)
+
+Propósito: procesar cualquier documento logístico recibido por WhatsApp o email, extraer datos estructurados, validar contra el expediente y actualizar la base de datos.
+
+Documentos soportados y datos que extrae:
+
+Bill of Lading:
+- bl_number, booking_number, vessel, voyage
+- port_of_loading, port_of_discharge, place_of_delivery
+- shipper { name, address, country }
+- consignee { name, address, country }
+- notify_party { name, address }
+- description_of_goods, hs_code
+- gross_weight_kg, net_weight_kg, volume_cbm
+- number_of_packages, package_type
+- container_number, seal_number, container_type
+- freight_terms (prepaid | collect)
+- etd, eta, date_of_issue
+
+Commercial Invoice:
+- invoice_number, invoice_date
+- seller { name, address, country, tax_id }
+- buyer { name, address, country, tax_id }
+- line_items [ { description, hs_code, quantity, unit_price, total } ]
+- currency, total_amount, incoterm
+- payment_terms, country_of_origin
+
+Packing List:
+- packages [ { mark, number, description, gross_weight, net_weight, dimensions_cm } ]
+- total_packages, total_gross_weight, total_net_weight, total_volume_cbm
+
+Arrival Notice:
+- vessel, voyage, eta, atd
+- port_of_discharge, terminal
+- container_number, bl_number
+- free_time_days, special_instructions
+- agent_contact { name, phone, email }
+
+Tools que usa:
+- download_attachment(url) → descarga el archivo del storage
+- extract_with_vision(file_url, document_type) → Claude Vision con prompt específico
+- validate_against_shipment(shipment_id, extracted_data) → cruza con el expediente
+- flag_discrepancies(document_id, discrepancies) → registra y alerta diferencias
+- update_shipment(shipment_id, data) → actualiza el expediente con datos validados
+- save_document(shipment_id, extracted_data, storage_url) → guarda en DB
+
+### Agente 4 — Booking Agent (Fase 2)
+
+Propósito: cuando el cliente acepta una cotización, solicita datos faltantes y prepara el booking request.
+
+Fase 1: prepara formulario pre-llenado para el ejecutivo (5 min vs 25 min manuales)
+Fase 2: llama directamente a API de naviera (Maersk API, MSC API)
+
+Datos que solicita si faltan:
+- Nombre y dirección completa del shipper con país
+- Nombre y dirección completa del consignee con país
+- Descripción detallada de la mercancía y HS code
+- Fecha estimada de carga (cargo ready date)
+- Instrucciones especiales de manejo
+- Documentos requeridos (permisos, certificados)
+
+### Agente 5 — Customs Agent (Fase 3)
+
+Propósito: pre-llenar borradores de declaración aduanera para Panamá usando documentos ya procesados.
+
+Sistema: SICE — Sistema Integrado de Comercio Exterior (ANA — Autoridad Nacional de Aduana de Panamá)
+
+IMPORTANTE: Human-in-the-loop OBLIGATORIO. El corredor de aduana habilitado siempre revisa y firma. El agente automatiza la preparación, nunca la autorización.
+
+Datos que pre-llena:
+- Datos del importador (NIT/RUC, nombre, dirección)
+- Régimen aduanero
+- País de origen y de procedencia
+- Puerto de entrada
+- Descripción de mercancía y HS codes
+- Valores (FOB, CIF, aranceles calculados)
+- Pesos y volúmenes
+
+### Agente 6 — Invoice Agent (Fase 2)
+
+Propósito: al completar un hito del embarque, generar automáticamente el borrador de factura.
+
+Trigger: cuando el status del shipment cambia a 'customs_cleared' o 'delivered'
+
+Datos que agrega del shipment lifecycle:
+- Flete según la cotización aceptada
+- Handling local registrado
+- Gastos aduaneros incurridos
+- Servicios adicionales autorizados durante el embarque
+- Ajustes por diferencias de peso o volumen
+
+---
+
+## EL PIPELINE DE PROCESAMIENTO
+
+### Paso 1 — Webhook Receiver (Fastify)
+```typescript
+// POST /webhook — responde 200 INMEDIATAMENTE
+// Valida la firma de Meta (x-hub-signature-256)
+// Encola el mensaje en BullMQ
+// Nunca procesa lógica pesada en el webhook handler
+```
+
+### Paso 2 — Channel Normalizer
+```typescript
+// Convierte cualquier canal al formato estándar:
+interface NormalizedEvent {
+  client_id: string
+  source: 'whatsapp' | 'email' | 'portal'
+  thread_id: string        // identificador único del hilo
+  contact_number: string   // whatsapp number o email
+  content: string          // texto del mensaje
+  attachments: Attachment[] // archivos adjuntos si los hay
+  timestamp: Date
+  raw: unknown             // payload original para debugging
+}
+```
+
+### Paso 3 — Context Loader
+```typescript
+// Antes de llamar al LLM, carga:
+interface AgentContext {
+  client: Client           // datos del freight forwarder
+  rates: Rate[]            // tarifas activas del cliente
+  conversation: Message[]  // últimos 10 mensajes del hilo
+  active_shipments: Shipment[] // embarques activos relevantes
+  contact: Contact         // perfil del contacto que escribió
+}
+```
+
+### Paso 4 — Intent Classifier (claude-haiku)
+```typescript
+// Clasifica el mensaje y extrae parámetros estructurados
+interface ClassificationResult {
+  intent: 'quote_request' | 'tracking_query' | 'document_received' | 
+          'booking_confirmation' | 'complaint' | 'general_question'
+  extracted_params: {
+    origin?: string
+    destination?: string
+    cargo_type?: 'FCL_20' | 'FCL_40' | 'FCL_40HC' | 'LCL' | 'AIR'
+    weight_kg?: number
+    volume_cbm?: number
+    container_number?: string
+    bl_number?: string
+    incoterm?: string
+    special_requirements?: string[]
+  }
+  urgency: 'high' | 'normal' | 'low'
+  language: 'es' | 'en' | 'pt'
+}
+```
+
+### Paso 5 — Agent Router
+Selecciona el agente especializado según el intent:
+- quote_request → Quote Agent
+- tracking_query → Tracking Agent
+- document_received → Document Agent
+- booking_confirmation → Booking Agent
+- complaint o urgente → Escalation → notifica al ejecutivo humano
+- general_question → General Agent
+
+### Paso 6 — Agent Execution (claude-sonnet)
+El agente especializado corre con:
+- System prompt con contexto del cliente
+- Historial de conversación
+- Tools disponibles para su especialidad
+- Agentic loop hasta completar el objetivo
+
+### Paso 7 — Response Router
+Envía la respuesta por el mismo canal donde llegó el evento:
+- WhatsApp → WhatsApp Cloud API POST
+- Email → Resend
+- Portal → Supabase Realtime
+
+### Paso 8 — Persistence
+- Guarda el mensaje del agente en la tabla messages
+- Actualiza la conversación (last_activity)
+- Actualiza el estado del objeto relevante (quote, shipment, document)
+- Registra en jobs_log para observabilidad
+
+---
+
+## APIS EXTERNAS Y CREDENCIALES
+
+### WhatsApp Cloud API (Meta)
+- Endpoint: https://graph.facebook.com/v18.0/{PHONE_NUMBER_ID}/messages
+- Webhook: POST /webhook con verificación de firma x-hub-signature-256
+- Variables: WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, WHATSAPP_VERIFY_TOKEN, WHATSAPP_APP_SECRET
+- Para producción usar 360dialog como BSP ($5/mes)
+
+### Anthropic API
+- Models: claude-sonnet-4-6 (agente), claude-haiku-4-5-20251001 (clasificador)
+- Variable: ANTHROPIC_API_KEY
+- Tool use nativo del SDK
+- Vision para documentos incluido en claude-sonnet-4-6
+
+### Supabase
+- Variables: SUPABASE_URL, SUPABASE_SERVICE_KEY, SUPABASE_ANON_KEY
+- Service key para el backend (bypassa RLS)
+- Anon key para el frontend (respeta RLS)
+- pgvector activado para embeddings
+
+### Tracking APIs (en orden de implementación)
+- JSONCargo: free API key — https://jsoncargo.com (MVP)
+- Terminal49: free tier — https://terminal49.com (Fase 2)
+- SeaRates Tracking API: por volumen — https://searates.com (Fase 2-3)
+- MarineTraffic: plan gratuito para posición de buques
+
+### Navieras (APIs directas — Fase 2)
+- Maersk: https://developer.maersk.com — tracking, booking, schedules
+- MSC: API de tracking para clientes con booking
+- CMA CGM: API para schedules y tracking
+
+### Email
+- Nylas: lectura multi-cuenta — Variable: NYLAS_API_KEY
+- Resend: envío transaccional — Variable: RESEND_API_KEY (3K emails/mes gratis)
+
+### Tarifas de flete (Fase 2)
+- Freightify API: rates en tiempo real FCL y LCL de múltiples navieras
+
+### Pagos
+- Stripe: Variable: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET
+
+### Observabilidad
+- LangSmith: Variable: LANGSMITH_API_KEY
+- Sentry: Variable: SENTRY_DSN
+- PostHog: Variable: POSTHOG_API_KEY
+
+---
+
+## VARIABLES DE ENTORNO COMPLETAS
+
+```env
+# ── Anthropic ──
+ANTHROPIC_API_KEY=
+
+# ── Supabase ──
+SUPABASE_URL=
+SUPABASE_SERVICE_KEY=
+SUPABASE_ANON_KEY=
+
+# ── WhatsApp Cloud API ──
+WHATSAPP_TOKEN=
+WHATSAPP_PHONE_ID=
+WHATSAPP_VERIFY_TOKEN=
+WHATSAPP_APP_SECRET=
+
+# ── Redis ──
+REDIS_URL=
+
+# ── Email ──
+NYLAS_API_KEY=
+RESEND_API_KEY=
+
+# ── Tracking APIs ──
+JSONCARGO_API_KEY=
+TERMINAL49_API_KEY=
+SEARATES_API_KEY=
+MARINETRAFFIC_API_KEY=
+
+# ── Navieras ──
+MAERSK_CLIENT_ID=
+MAERSK_CLIENT_SECRET=
+
+# ── Tarifas ──
+FREIGHTIFY_API_KEY=
+
+# ── Pagos ──
+STRIPE_SECRET_KEY=
+STRIPE_WEBHOOK_SECRET=
+
+# ── Observabilidad ──
+LANGSMITH_API_KEY=
+LANGSMITH_PROJECT=portrant
+SENTRY_DSN=
+POSTHOG_API_KEY=
+
+# ── App ──
+NODE_ENV=development
+API_URL=http://localhost:3001
+WEB_URL=http://localhost:3000
+```
+
+---
+
+## .CURSORRULES COMPLETO
+
+```
+# PORTRANT AI — Cursor Rules
+# Pega este archivo como .cursorrules en la raíz del monorepo
+
+## Identidad del proyecto
+Portrant AI es el Sistema Operativo del Freight Forwarder latinoamericano.
+Stack: TypeScript monorepo con Turborepo.
+Agente AI construido con Anthropic SDK (tool use nativo, sin LangChain).
+Canal principal: WhatsApp Cloud API.
+Base de datos: Supabase (PostgreSQL + pgvector + RLS).
+
+## Stack obligatorio
+- TypeScript estricto en TODO el monorepo (tsconfig strict: true)
+- Next.js 15 App Router para web y portal (NUNCA Pages Router)
+- Fastify para el API server (NUNCA Express)
+- Supabase para DB, Auth y Storage
+- BullMQ + Redis para message queue
+- Anthropic SDK TypeScript para el agente (NUNCA LangChain)
+- shadcn/ui + Tailwind para el dashboard
+- Zod para validación de todos los inputs externos
+- React Query para data fetching
+- Zustand para estado global de UI
+
+## Reglas críticas de arquitectura
+
+### Multi-tenancy
+- SIEMPRE incluir client_id en todas las queries a la base de datos
+- NUNCA hacer queries sin filtrar por client_id
+- El client_id se extrae del JWT del usuario autenticado
+- El service key de Supabase (backend) bypassa RLS — úsalo con cuidado
+- La anon key (frontend) respeta RLS automáticamente
+
+### WhatsApp Webhook
+- El webhook handler DEBE responder 200 en menos de 5 segundos
+- NUNCA procesar lógica pesada en el webhook handler
+- SIEMPRE encolar en BullMQ primero, procesar después
+- SIEMPRE validar la firma x-hub-signature-256 antes de procesar
+
+### Agente AI
+- SIEMPRE cargar el contexto del cliente ANTES de llamar al LLM
+- El contexto incluye: client config, rates activos, historial de conversación (últimos 10 mensajes), embarques activos
+- Usar claude-haiku para clasificación de intent (rápido, barato)
+- Usar claude-sonnet-4-6 para razonamiento del agente
+- Cada tool tiene: nombre descriptivo + description clara + input_schema Zod + función de implementación
+- El agentic loop corre hasta que el agente llama a una tool de tipo "final_response"
+
+### Error handling
+- NUNCA catch vacíos — siempre loguear el error
+- SIEMPRE usar tipos de error explícitos (no any)
+- Los errores del agente se registran en jobs_log
+- Los errores críticos generan alerta al admin via Sentry
+
+### Seguridad
+- NUNCA hardcodear credenciales — siempre process.env
+- NUNCA exponer la service key de Supabase al frontend
+- SIEMPRE sanitizar inputs del usuario antes de pasarlos al LLM
+- SIEMPRE validar con Zod antes de usar datos externos
+
+## Estructura de carpetas en packages/agent
+```
+packages/agent/
+├── agents/
+│   ├── quote.agent.ts      # Quote Agent con sus tools
+│   ├── tracking.agent.ts   # Tracking Agent con sus tools
+│   ├── document.agent.ts   # Document Agent con sus tools
+│   ├── booking.agent.ts    # Booking Agent
+│   ├── customs.agent.ts    # Customs Agent
+│   └── invoice.agent.ts    # Invoice Agent
+├── tools/
+│   ├── rates.tools.ts      # lookup_rate, calculate_lcl, get_surcharges
+│   ├── tracking.tools.ts   # track_container, get_vessel_position
+│   ├── document.tools.ts   # extract_with_vision, validate_against_shipment
+│   ├── communication.tools.ts # send_response, send_alert
+│   └── database.tools.ts   # save_quote, update_shipment, save_document
+├── classifier.ts           # Intent classifier con claude-haiku
+├── context-loader.ts       # Carga contexto del cliente antes del LLM
+├── router.ts               # Selecciona el agente según el intent
+└── orchestrator.ts         # Orquesta el pipeline completo
+```
+
+## Convenciones de naming
+- Archivos: kebab-case (quote.agent.ts, context-loader.ts)
+- Clases: PascalCase (QuoteAgent, ContextLoader)
+- Funciones: camelCase (lookupRate, calculateLcl)
+- Constantes: UPPER_SNAKE_CASE (MAX_RETRY_ATTEMPTS)
+- Types/Interfaces: PascalCase con prefijo I para interfaces (IShipment) o sin prefijo para types (ShipmentStatus)
+- Variables de entorno: UPPER_SNAKE_CASE
+
+## Qué NO hacer
+- NO usar LangChain, LangGraph, o cualquier framework de agentes — solo Anthropic SDK nativo
+- NO usar Express — solo Fastify
+- NO usar Pages Router de Next.js — solo App Router
+- NO hacer queries sin client_id
+- NO procesar lógica pesada en el webhook handler
+- NO hardcodear strings de navieras — usar constantes tipadas
+- NO olvidar el RLS en nuevas tablas de Supabase
+```
+
+---
+
+## MODELO DE NEGOCIO
+
+### Planes de suscripción
+- Starter: $500/mes — Agente AI (WhatsApp + Email) + CRM básico + hasta 50 embarques/mes
+- Growth: $1,500/mes — Todo Starter + TMS completo + Analytics + Portal cliente + hasta 200 embarques/mes
+- Enterprise: $3,500/mes — Todo Growth + Módulo Finanzas + API access + ilimitado + onboarding dedicado
+- Finance Add-on: +$800/mes — Se agrega a cualquier plan
+
+### Setup e implementación (one-time)
+- Setup básico: $500 — configuración estándar, 1 semana
+- Setup completo: $1,500 — integraciones + training, 2 semanas
+- Setup enterprise: $3,000+ — custom, 4 semanas
+- Alternativa: setup gratis a cambio de contrato anual firmado
+
+### Servicios adicionales
+- Integración custom con TMS existente: $1,500-$5,000
+- Consultoría de procesos: $100-$150/hora
+- Capacitación presencial: $500-$1,000/sesión
+- SLA premium: $200-$400/mes adicionales
+- Descuento anual: 25% (Growth $1,500/mes → $13,500/año)
+
+### Deal típico cliente Growth
+- Setup completo: $1,500 one-time
+- Growth mensual: $1,500/mes
+- Portal cliente: $400/mes
+- SLA premium: $300/mes
+- Total año 1: $27,900
+- MRR recurrente: $2,200
+
+### Camino a escala
+- 3 clientes Growth = $4,500 MRR = viabilidad inicial
+- 10 clientes Growth = $15,000 MRR = $180K ARR
+- 30 clientes mixtos = $45-60K MRR = seed round viable
+- 55 clientes mixtos = $83K MRR = $1M ARR
+
+---
+
+## HOJA DE RUTA
+
+### Fase 1 — MVP (Meses 1-3)
+Objetivo: primer cliente pagando al final del mes 3.
+- Semana 1: Webhook WhatsApp + Channel Normalizer + BullMQ queue
+- Semana 2: Quote Agent completo con tool use + Supabase rates
+- Semana 3: Tracking Agent + JSONCargo API
+- Semana 4: Document Agent con Claude Vision (BL + Invoice)
+- Mes 2: Dashboard mínimo Next.js — cotizaciones + log del agente
+- Mes 3: Piloto con primer cliente real + iteración
+
+### Fase 2 — Producto (Meses 4-6)
+Objetivo: 5 clientes en plan Growth a $1,500/mes.
+- CRM completo con pipeline kanban y alertas comerciales
+- TMS con expedientes, repositorio de documentos, vista de excepciones
+- Email como segundo canal via Nylas
+- Booking Agent con formulario pre-llenado
+- Invoice Agent con generación automática
+- Portal del cliente final branded
+
+### Fase 3 — Plataforma (Meses 7-12)
+Objetivo: 20+ clientes, plan Enterprise disponible.
+- Módulo de finanzas: AP/AR, P&L, flujo de caja
+- Customs Agent con integración SICE/ANA Panamá
+- Memoria semántica con pgvector
+- API pública para integración con TMS externos
+- Facturación electrónica DGI Panamá
+
+### Fase 4 — Expansión (Año 2)
+- Colombia y México como mercados 2 y 3
+- Multi-idioma (portugués para Brasil)
+- Ronda de inversión seed
+
+---
+
+## SISTEMA DE DISEÑO DEL DASHBOARD
+
+### Colores
+- Brand: #0F4C81 (azul marino) — botones principales, headers, activos
+- Accent: #00B4D8 (azul claro) — CTAs secundarios, highlights
+- Success: #10B981 — embarques on-time, cotizaciones aceptadas, pagos
+- Warning: #F59E0B — alertas, vencimientos próximos
+- Danger: #EF4444 — excepciones críticas, facturas vencidas, errores
+- Background: #F8FAFC — fondo de todas las vistas
+- Surface: #FFFFFF — cards, tablas, modales
+- Text primario: #0F172A — títulos y texto principal
+- Text secundario: #64748B — labels, metadata
+
+### Componentes clave (shadcn/ui)
+- DataTable con TanStack Table para expedientes y cotizaciones
+- KanbanBoard custom para pipeline de cotizaciones
+- TimelineComponent para el historial del embarque
+- DocumentViewer para ver y validar documentos procesados
+- AgentLog para el log de acciones del agente en tiempo real
+- ExceptionsQueue para la vista de human-in-the-loop
+
+### Principios UX
+- El ejecutivo empieza el día en la Vista de Excepciones
+- El agente es invisible — el FF siente que "el sistema" hace el trabajo
+- Un clic para aprobar, dos clics para editar y aprobar
+- Mobile-first — funciona perfectamente en celular
+- El portal del cliente final siempre tiene el branding del FF
+
+---
+
+## CONTEXTO DEL MERCADO
+
+### Por qué Panamá primero
+- Hub logístico estratégico entre el Atlántico y el Pacífico
+- Canal de Panamá + Zona Libre de Colón (segunda zona franca del mundo)
+- Puertos: Balboa (Pacífico) + Colón (Atlántico)
+- Navieras principales en estas rutas: MSC, Maersk, CMA CGM, Hapag-Lloyd
+- Rutas principales del mercado objetivo: Miami-Colón, Shanghai-Balboa, Buenaventura-Colón
+
+### El cliente objetivo
+- Freight forwarder de 5-50 empleados
+- 50-300 embarques mensuales
+- Sin TMS o con TMS básico desactualizado
+- Opera principalmente por WhatsApp y email
+- Pierde cotizaciones por responder lento
+- Su dolor más agudo: cotizaciones que toman 30-45 minutos cada una
+
+### Competencia y posicionamiento
+- Raft AI: para enterprise con TMS existente, no para PyME LATAM
+- Reform HQ (YC): infraestructura para equipos técnicos, no operadores finales
+- GoFreight: TMS cloud sin agente AI como capa central
+- HappyRobot: agentes de voz para freight brokers en EE.UU., no LATAM
+- Portrant: la única solución diseñada para la PyME logística de LATAM con WhatsApp como canal principal
+
+---
+
+## PRIMER PASO DE EJECUCIÓN
+
+El primer código que debes escribir es el webhook de WhatsApp que:
+1. Recibe el POST de Meta
+2. Valida la firma
+3. Responde 200 inmediatamente
+4. Encola el mensaje en BullMQ
+5. El worker llama a Claude con tool use
+6. Claude genera la cotización o responde la consulta
+7. La respuesta se envía de vuelta por WhatsApp Cloud API
+
+Sin queue, sin base de datos, sin dashboard todavía.
+Solo: WhatsApp → Claude → WhatsApp de vuelta.
+Cuando eso funciona, tienes el núcleo del producto.
+
+---
+# FIN DEL CONTEXTO DE PORTRANT AI
+# Versión 1.0 — Abril 2026 — Nebulabs, Panamá
